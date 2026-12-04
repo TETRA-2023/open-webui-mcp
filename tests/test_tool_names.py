@@ -185,17 +185,19 @@ def test_budget_leaves_room_for_a_prefixed_client():
 
 @pytest.mark.parametrize("value", ["20", "999", "not-a-number", ""])
 def test_budget_override(monkeypatch, value):
-    monkeypatch.setenv("OPENWEBUI_TOOL_NAME_BUDGET", value)
-    budget = _tool_name_budget()
-    monkeypatch.delenv("OPENWEBUI_TOOL_NAME_BUDGET")
+    monkeypatch.delenv("OPENWEBUI_TOOL_NAME_BUDGET", raising=False)
     default = _tool_name_budget()
+    monkeypatch.setenv("OPENWEBUI_TOOL_NAME_BUDGET", value)
 
+    budget = _tool_name_budget()
     assert 12 <= budget <= 50, f"{value!r} produced an out-of-range budget {budget}"
     if value.isdigit():
         assert budget == min(int(value), 50)
     else:
         assert budget == default, f"{value!r} did not fall back to the default {default}"
 
+    # Built while the override is still set; building it after clearing the
+    # variable compares names made with the default budget against this one.
     names = _build_tool_names(_dropped_spec())
     assert max(len(n) for n in names.values()) <= budget, (
         f"budget {budget} was not respected: {sorted(names.values(), key=len)[-3:]}"
