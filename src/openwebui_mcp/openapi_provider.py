@@ -143,7 +143,7 @@ def _short_tool_name(path: str, method: str) -> str:
         if segment and segment not in segments:
             segments.append(segment)
     segments.append(METHOD_VERBS.get(method, method))
-    return re.sub(r"[^0-9A-Za-z]+", "_", "_".join(segments)).strip("_" ).lower()
+    return re.sub(r"[^0-9A-Za-z]+", "_", "_".join(segments)).strip("_").lower()
 
 
 def _route_digest(path: str, method: str, width: int) -> str:
