@@ -69,7 +69,7 @@ def test_names_fit_a_prefixed_client():
     names = _build_tool_names(_dropped_spec())
     assert names, "no tool names were generated"
     over = {n for n in names.values() if len(n) + CLIENT_PREFIX_LEN > FUNCTION_NAME_LIMIT}
-    assert not over, f"a {CLIENT_PREFIX_LEN}-char prefix pushes these past {FUNCTION_NAME_LIMIT}: {over}"
+    assert not over, f"too long once prefixed: {sorted(over)}"
 
 
 def test_names_are_unique():
