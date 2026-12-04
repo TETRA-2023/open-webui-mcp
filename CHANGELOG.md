@@ -1,6 +1,32 @@
 # Changelog
 
-All notable changes to this fork are documented here. The wrapper source itself is vendored verbatim from upstream — entries below describe TETRA-side packaging changes.
+All notable changes to this fork are documented here. Entries below describe TETRA-side changes; `src/openwebui_mcp/` is byte-identical to upstream except `openapi_provider.py`, whose changes are recorded in NOTICE. Releases are cut by semantic-release from commit messages, so this file records intent and migration impact rather than mirroring every tag.
+
+## [Unreleased]
+
+### Changed (breaking for callers)
+- **Every tool was renamed.** Tools are now named after their route (`chats_list_get`, `chats_id_get`, `configs_banners_get`) instead of Open WebUI's generated `operationId` (`get_session_user_chat_list_api_v1_chats_list_get`, up to 107 characters).
+
+  The old behaviour was not usable: MCP clients prefix tool names with the server name, and the model provider rejects the **entire** request — every message, not just the tool call — when any function name exceeds 64 printable characters. FastMCP truncates at 56, leaving room for a 7-character prefix.
+
+  Anything that names a tool needs updating: prompt templates, gateway allow-lists and tool filters, client-side tool caches, and any wrapper that calls this server by name. The mapping is mechanical — `GET /api/v1/<path>` becomes the path segments with `api`/`v1` dropped, path parameters kept as words, and the verb appended (`delete` renders as `del`).
+
+  Path parameters are deliberately kept: dropping them collapses `GET /chats/` and `GET /chats/{id}` into one name, and the only way apart is then a hash (`chats_get_5987`), which tells a model nothing about which of the two to call. Measured against the deployed Open WebUI, keeping them leaves 0 colliding groups over the 407 routes that survive the filters (18 without), with 26 names shortened for length. Suffixes, where needed, are a hash of the route — never FastMCP's registration-order counter, which would silently renumber a tool a client is already calling when Open WebUI adds a route.
+
+  Tunable with `OPENWEBUI_TOOL_NAME_BUDGET` for a client with a shorter prefix.
+
+- **`DELETE /api/v1/chats/` is no longer exposed.** It takes no parameters, so a single call deletes every chat the key can reach. Per-chat `DELETE /api/v1/chats/{id}` (`chats_id_del`) is unchanged. Dropped at the spec level rather than by an EXCLUDE `RouteMap`, because a `RouteMap` matches paths only and excluding that path would also remove the GET that lists the current user's chats.
+
+### Added
+- `OPENWEBUI_DROP_OPERATIONS` — comma-separated `"METHOD /path"` entries removed from the spec before tools are generated, on top of the default chat wipe. An entry the spec does not have logs a warning instead of stopping the server. SECURITY.md lists the remaining unparameterised bulk deletes (`models_delete_all_del`, `files_all_del`, `chats_share_all_del`, `memories_delete_user_del`, `auths_api_key_del`) worth dropping per deployment.
+- `tests/test_tool_names.py` — pins the naming rules (prefixed length ≤ 64, uniqueness, the `del` verb, collision and truncation suffixes, order-independence, the chat-wipe drop) without needing a running Open WebUI. Neither test suite runs in CI; consider wiring `pytest` into the `lint` job, since a naming or filtering regression currently reaches production unless the smoke test happens to catch it.
+
+### Updated
+- `tests/test_integration.py` — call sites refreshed to the route names (they previously named `*_api_v1_*` operations that had already drifted from the live spec).
+- `README.md` — describes route-derived names, the two variables, and the upgrade note. The "317 tools from a bundled snapshot" description had been stale since live spec loading landed.
+- `SECURITY.md` — measured tool surface (407 operations: 199 POST · 173 GET · 31 DELETE · 2 PUT · 2 PATCH) replacing the stale 317, the unparameterised-delete list, and a correction to the spec-drift bullet (the bundled snapshot is fallback only).
+- `CONTRIBUTING.md` — records `openapi_provider.py` as a file this fork owns, with rules for changing it; excludes it and `tests/test_integration.py` from the re-vendor loop, which would otherwise overwrite them with `curl -o`.
+- `NOTICE` — the reasoning and measurements behind both changes.
 
 ## [0.2.2-2] — 2026-05-10
 
