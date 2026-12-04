@@ -23,6 +23,12 @@ from openwebui_mcp.openapi_provider import (
 # whole request when name + prefix exceeds 64 printable characters.
 CLIENT_PREFIX_LEN = 27
 
+# Long enough that the route's own name needs truncating.
+LONG_ROUTE = "/api/v1/channels/{id}/messages/{message_id}/reactions/remove"
+LONG_OPERATION_ID = (
+    "add_reaction_api_v1_channels__id__messages__message_id__reactions_remove_post"
+)
+
 SPEC = {
     "paths": {
         "/api/v1/chats/": {
@@ -43,11 +49,7 @@ SPEC = {
         "/api/v1/notes/{id}": {"get": {"operationId": "get_note_api_v1_notes__id__get"}},
         "/api/v1/notes/id": {"get": {"operationId": "get_note_by_literal_api_v1_notes_id_get"}},
         # Long enough to need truncation.
-        "/api/v1/channels/{id}/messages/{message_id}/reactions/remove": {
-            "post": {
-                "operationId": "add_reaction_api_v1_channels__id__messages__message_id__reactions_remove_post"
-            }
-        },
+        LONG_ROUTE: {"post": {"operationId": LONG_OPERATION_ID}},
     }
 }
 
@@ -67,7 +69,7 @@ def test_names_fit_a_prefixed_client():
     names = _build_tool_names(_dropped_spec())
     assert names, "no tool names were generated"
     over = {n for n in names.values() if len(n) + CLIENT_PREFIX_LEN > FUNCTION_NAME_LIMIT}
-    assert not over, f"a {CLIENT_PREFIX_LEN}-character prefix would push these past the limit: {over}"
+    assert not over, f"a {CLIENT_PREFIX_LEN}-char prefix pushes these past {FUNCTION_NAME_LIMIT}: {over}"
 
 
 def test_names_are_unique():
@@ -147,14 +149,11 @@ def test_adding_a_route_does_not_rename_existing_tools():
 
 
 def test_truncation_stays_within_budget():
-    long_route = "/api/v1/channels/{id}/messages/{message_id}/reactions/remove"
     budget = _tool_name_budget()
-    assert len(_short_tool_name(long_route, "post")) > budget, (
+    assert len(_short_tool_name(LONG_ROUTE, "post")) > budget, (
         "fixture no longer exercises truncation"
     )
-    name = _build_tool_names(_dropped_spec())[
-        "add_reaction_api_v1_channels__id__messages__message_id__reactions_remove_post"
-    ]
+    name = _build_tool_names(_dropped_spec())[LONG_OPERATION_ID]
     assert len(name) <= budget
     assert not name.endswith("_")
 
