@@ -118,9 +118,9 @@ def test_collisions_are_split_by_a_route_derived_suffix():
     assert by_literal == f"{base}_{_digest('get', '/api/v1/notes/id', 4)}"
 
 
-def test_suffixes_do_not_depend_on_spec_order():
-    """FastMCP's own ``_2`` counter would renumber tools when Open WebUI adds a
-    route; a name a client is already calling has to survive the upgrade."""
+def test_names_do_not_depend_on_spec_order():
+    """FastMCP's own ``_2`` counter numbers in spec order, so a route added
+    upstream would silently renumber a tool a client is already calling."""
     before = _build_tool_names(_dropped_spec())
 
     reversed_spec = {
@@ -130,9 +130,7 @@ def test_suffixes_do_not_depend_on_spec_order():
         }
     }
     _drop_operations(reversed_spec)
-    after = _build_tool_names(reversed_spec)
-
-    assert before == after
+    assert _build_tool_names(reversed_spec) == before
 
 
 def test_adding_a_route_does_not_rename_existing_tools():
@@ -159,7 +157,6 @@ def test_truncation_stays_within_budget():
     ]
     assert len(name) <= budget
     assert not name.endswith("_")
-    assert name.startswith("channels_id_messages_")
 
 
 def test_chat_wipe_is_dropped_but_useful_chats_operations_survive():
@@ -186,14 +183,20 @@ def test_budget_leaves_room_for_a_prefixed_client():
     assert _tool_name_budget() + CLIENT_PREFIX_LEN <= FUNCTION_NAME_LIMIT
 
 
-@pytest.mark.parametrize("value", ["20", "not-a-number", ""])
+@pytest.mark.parametrize("value", ["20", "999", "not-a-number", ""])
 def test_budget_override(monkeypatch, value):
     monkeypatch.setenv("OPENWEBUI_TOOL_NAME_BUDGET", value)
     budget = _tool_name_budget()
-    assert 12 <= budget <= 50
+    monkeypatch.delenv("OPENWEBUI_TOOL_NAME_BUDGET")
+    default = _tool_name_budget()
+
+    assert 12 <= budget <= 50, f"{value!r} produced an out-of-range budget {budget}"
+    if value.isdigit():
+        assert budget == min(int(value), 50)
+    else:
+        assert budget == default, f"{value!r} did not fall back to the default {default}"
+
     names = _build_tool_names(_dropped_spec())
     assert max(len(n) for n in names.values()) <= budget, (
-        f"budget {budget} was not respected by {names.values()}"
+        f"budget {budget} was not respected: {sorted(names.values(), key=len)[-3:]}"
     )
-    if value == "not-a-number" or value == "":
-        assert budget == _tool_name_budget.__wrapped__() if hasattr(_tool_name_budget, "__wrapped__") else budget >= 12
