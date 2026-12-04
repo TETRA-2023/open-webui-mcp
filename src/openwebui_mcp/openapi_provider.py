@@ -4,8 +4,10 @@ Wraps OpenWebUI's OpenAPI specification with FastMCP's OpenAPIProvider,
 injecting per-request authentication and curating which endpoints become tools.
 """
 
+import hashlib
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -17,6 +19,26 @@ from fastmcp.server.providers.openapi import MCPType, RouteMap
 from openwebui_mcp.auth import get_user_token
 
 SPECS_DIR = Path(__file__).parent / "specs"
+
+# MCP clients namespace tool names with a server prefix (``mcp__<server>__`` is
+# 20 characters for this server), and a model provider rejects the whole request
+# when any function name exceeds 64 characters -- not just that tool, every
+# message. FastMCP truncates names at 56, which leaves no room for a prefix, so
+# names are shortened here to leave headroom for one.
+DEFAULT_TOOL_NAME_BUDGET = 38
+# Path segments that repeat on every route and carry no information.
+DROP_SEGMENTS = ("api", "v1")
+HTTP_METHODS = ("get", "post", "put", "patch", "delete")
+# A plain ``delete`` verb would collide with the ``delete_`` prefix that every
+# DELETE operationId already starts with, so DELETE gets a distinct verb.
+METHOD_VERBS = {"get": "get", "post": "post", "put": "put", "patch": "patch", "delete": "del"}
+
+# Operations removed from the spec before tools are generated, as
+# "METHOD /path". Default: the one chat-wipe tool. DELETE /api/v1/chats/ takes
+# no parameters at all, so a single call deletes every chat the key can reach;
+# the per-chat DELETE /api/v1/chats/{id} is left alone. Extend with
+# OPENWEBUI_DROP_OPERATIONS="DELETE /api/v1/files/all,DELETE /api/v1/models/delete/all".
+DEFAULT_DROP_OPERATIONS = ("DELETE /api/v1/chats/",)
 
 
 def _load_bundled_spec() -> dict:
@@ -72,6 +94,92 @@ def _load_openapi_spec() -> dict:
     return spec
 
 
+def _drop_operations(spec: dict) -> list[str]:
+    """Remove the configured "METHOD /path" operations from the spec, in place.
+
+    Drops one HTTP method, not a whole path: a RouteMap matches paths only, so
+    excluding ``/api/v1/chats/`` would also remove the GET that lists the
+    current user's chats. An entry the spec does not have warns instead of
+    failing, so an upstream rename cannot stop the server from starting.
+    """
+    configured = os.getenv("OPENWEBUI_DROP_OPERATIONS", "").strip()
+    entries = DEFAULT_DROP_OPERATIONS + tuple(e.strip() for e in configured.split(",") if e.strip())
+    removed: list[str] = []
+    for entry in entries:
+        method, _, path = entry.partition(" ")
+        item = spec.get("paths", {}).get(path)
+        if isinstance(item, dict) and method.lower() in item:
+            item.pop(method.lower())
+            removed.append(entry)
+        else:
+            print(f"WARNING: OPENWEBUI_DROP_OPERATIONS entry not found: {entry}", file=sys.stderr)
+    return removed
+
+
+def _short_tool_name(path: str, method: str) -> str:
+    """Derive a short tool name from a route, e.g. ``chats_list_get``.
+
+    Open WebUI's generated operationIds are ``<verb>_<summary>_<path>_<method>``
+    and reach 107 characters, which no client prefix survives. Dropping the
+    ``api``/``v1`` segments, the path parameters and the summary keeps names
+    both short and stable across an Open WebUI upgrade: a path is contract, a
+    summary is prose.
+    """
+    segments: list[str] = []
+    for segment in path.strip("/").split("/"):
+        if not segment or segment in DROP_SEGMENTS or segment.startswith("{"):
+            continue
+        if segment not in segments:
+            segments.append(segment)
+    segments.append(METHOD_VERBS.get(method, method))
+    return re.sub(r"[^0-9A-Za-z]+", "_", "_".join(segments)).strip("_").lower()
+
+
+def _route_digest(path: str, method: str, width: int) -> str:
+    """A stable suffix telling apart two routes that shorten to the same name.
+
+    Derived from the route rather than from registration order on purpose:
+    FastMCP's own collision counter numbers in spec order, so a route added
+    upstream would renumber a tool a client is already calling.
+    """
+    return hashlib.sha1(f"{method} {path}".encode()).hexdigest()[:width]
+
+
+def _build_tool_names(spec: dict) -> dict[str, str]:
+    """Map every operationId to a short, unique, length-bounded tool name.
+
+    Fed to ``FastMCP.from_openapi(mcp_names=...)``, the supported hook for
+    naming generated components.
+    """
+    try:
+        budget = int(os.getenv("OPENWEBUI_TOOL_NAME_BUDGET", DEFAULT_TOOL_NAME_BUDGET))
+    except ValueError:
+        budget = DEFAULT_TOOL_NAME_BUDGET
+    budget = max(12, min(budget, 50))
+
+    rows: list[tuple[str, str, str]] = []
+    for path, item in spec.get("paths", {}).items():
+        for method in HTTP_METHODS:
+            operation = item.get(method)
+            if operation and operation.get("operationId"):
+                rows.append((operation["operationId"], path, method))
+
+    grouped: dict[str, list[tuple[str, str, str]]] = {}
+    for operation_id, path, method in rows:
+        grouped.setdefault(_short_tool_name(path, method), []).append((operation_id, path, method))
+
+    names: dict[str, str] = {}
+    for base, members in grouped.items():
+        for operation_id, path, method in members:
+            name = base
+            if len(members) > 1:
+                name = f"{base}_{_route_digest(path, method, 4)}"
+            if len(name) > budget:
+                name = f"{name[: budget - 7].rstrip('_')}_{_route_digest(path, method, 6)}"
+            names[operation_id] = name
+    return names
+
+
 def _build_route_maps() -> list[RouteMap]:
     return [
         RouteMap(pattern=r"^/ollama/.*", mcp_type=MCPType.EXCLUDE),
@@ -106,7 +214,17 @@ class AuthTransport(httpx.AsyncBaseTransport):
 
 def create_mcp_server() -> FastMCP:
     spec = _load_openapi_spec()
+    removed = _drop_operations(spec)
+    if removed:
+        print(f"Dropped operations: {', '.join(removed)}", file=sys.stderr)
     route_maps = _build_route_maps()
+    tool_names = _build_tool_names(spec)
+    longest = max((len(name) for name in tool_names.values()), default=0)
+    print(
+        f"Tool names: {len(tool_names)} mapped, longest {longest} chars "
+        f"(leaves room for a {64 - longest}-character client prefix)",
+        file=sys.stderr,
+    )
 
     webui_url = os.getenv("WEBUI_URL", "http://localhost:3000")
     transport = AuthTransport(webui_url)
@@ -117,6 +235,7 @@ def create_mcp_server() -> FastMCP:
         client=client,
         name="openwebui-mcp-server",
         route_maps=route_maps,
+        mcp_names=tool_names,
         tags={"openwebui"},
     )
 
