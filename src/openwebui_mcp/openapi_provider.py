@@ -20,12 +20,14 @@ from openwebui_mcp.auth import get_user_token
 
 SPECS_DIR = Path(__file__).parent / "specs"
 
-# MCP clients namespace tool names with a server prefix (``mcp__<server>__`` is
-# 20 characters for this server), and a model provider rejects the whole request
-# when any function name exceeds 64 characters -- not just that tool, every
-# message. FastMCP truncates names at 56, which leaves no room for a prefix, so
-# names are shortened here to leave headroom for one.
-DEFAULT_TOOL_NAME_BUDGET = 38
+SERVER_NAME = "openwebui-mcp-server"
+
+# MCP clients namespace tool names with the server name (most use
+# ``mcp__<server-name>__``), and a model provider rejects the *whole* request
+# when any function name exceeds 64 printable characters -- not just that tool,
+# every message. FastMCP truncates at 56, which leaves room for a 7-character
+# prefix and nothing more, so names are shortened here to leave headroom.
+FUNCTION_NAME_LIMIT = 64
 # Path segments that repeat on every route and carry no information.
 DROP_SEGMENTS = ("api", "v1")
 HTTP_METHODS = ("get", "post", "put", "patch", "delete")
@@ -116,20 +118,44 @@ def _drop_operations(spec: dict) -> list[str]:
     return removed
 
 
+def _tool_name_budget() -> int:
+    """Longest tool name that still fits a client prefix under the 64 limit.
+
+    Derived from the server name because that is what a client prefixes with:
+    ``mcp__openwebui-mcp-server__`` is already 27 characters, so a name of 37
+    is the ceiling for the common convention. Override with
+    OPENWEBUI_TOOL_NAME_BUDGET when a client uses a shorter prefix.
+    """
+    configured = os.getenv("OPENWEBUI_TOOL_NAME_BUDGET", "").strip()
+    if configured:
+        try:
+            return max(12, min(int(configured), 50))
+        except ValueError:
+            print(
+                f"WARNING: OPENWEBUI_TOOL_NAME_BUDGET={configured!r} is not a number; using default",
+                file=sys.stderr,
+            )
+    return max(12, min(FUNCTION_NAME_LIMIT - len(SERVER_NAME) - 7, 50))
+
+
 def _short_tool_name(path: str, method: str) -> str:
     """Derive a short tool name from a route, e.g. ``chats_list_get``.
 
     Open WebUI's generated operationIds are ``<verb>_<summary>_<path>_<method>``
     and reach 107 characters, which no client prefix survives. Dropping the
-    ``api``/``v1`` segments, the path parameters and the summary keeps names
-    both short and stable across an Open WebUI upgrade: a path is contract, a
-    summary is prose.
+    ``api``/``v1`` segments and the summary keeps names short and stable across
+    an Open WebUI upgrade -- a path is contract, a summary is prose. Path
+    parameters are kept as words (``/chats/{id}`` becomes ``chats_id_get``)
+    because the collection and single-item routes on the same path would
+    otherwise collapse together and need an unreadable hash to be told apart.
     """
     segments: list[str] = []
     for segment in path.strip("/").split("/"):
-        if not segment or segment in DROP_SEGMENTS or segment.startswith("{"):
+        if not segment or segment in DROP_SEGMENTS:
             continue
-        if segment not in segments:
+        if segment.startswith("{") and segment.endswith("}"):
+            segment = segment[1:-1]
+        if segment and segment not in segments:
             segments.append(segment)
     segments.append(METHOD_VERBS.get(method, method))
     return re.sub(r"[^0-9A-Za-z]+", "_", "_".join(segments)).strip("_").lower()
@@ -151,11 +177,7 @@ def _build_tool_names(spec: dict) -> dict[str, str]:
     Fed to ``FastMCP.from_openapi(mcp_names=...)``, the supported hook for
     naming generated components.
     """
-    try:
-        budget = int(os.getenv("OPENWEBUI_TOOL_NAME_BUDGET", DEFAULT_TOOL_NAME_BUDGET))
-    except ValueError:
-        budget = DEFAULT_TOOL_NAME_BUDGET
-    budget = max(12, min(budget, 50))
+    budget = _tool_name_budget()
 
     rows: list[tuple[str, str, str]] = []
     for path, item in spec.get("paths", {}).items():
@@ -222,7 +244,7 @@ def create_mcp_server() -> FastMCP:
     longest = max((len(name) for name in tool_names.values()), default=0)
     print(
         f"Tool names: {len(tool_names)} mapped, longest {longest} chars "
-        f"(leaves room for a {64 - longest}-character client prefix)",
+        f"(fits a client prefix of up to {FUNCTION_NAME_LIMIT - longest})",
         file=sys.stderr,
     )
 
@@ -233,7 +255,7 @@ def create_mcp_server() -> FastMCP:
     mcp = FastMCP.from_openapi(
         openapi_spec=spec,
         client=client,
-        name="openwebui-mcp-server",
+        name=SERVER_NAME,
         route_maps=route_maps,
         mcp_names=tool_names,
         tags={"openwebui"},
