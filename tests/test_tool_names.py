@@ -19,11 +19,7 @@ from openwebui_mcp.openapi_provider import (
     _tool_name_budget,
 )
 
-# What ``mcp__<server-name>__`` costs a client; a model provider rejects the
-# whole request when name + prefix exceeds 64 printable characters.
 CLIENT_PREFIX_LEN = 27
-
-# Long enough that the route's own name needs truncating.
 LONG_ROUTE = "/api/v1/channels/{id}/messages/{message_id}/reactions/remove"
 LONG_OPERATION_ID = (
     "add_reaction_api_v1_channels__id__messages__message_id__reactions_remove_post"
@@ -44,11 +40,8 @@ SPEC = {
             "delete": {"operationId": "delete_chat_by_id_api_v1_chats"},
         },
         "/api/v1/auths/api_key": {"delete": {"operationId": "delete_api_key_api_v1_auths_api_key"}},
-        # A path parameter and a literal segment that read the same way: the one
-        # shape that still collides, so it needs the digest suffix.
         "/api/v1/notes/{id}": {"get": {"operationId": "get_note_api_v1_notes__id__get"}},
         "/api/v1/notes/id": {"get": {"operationId": "get_note_by_literal_api_v1_notes_id_get"}},
-        # Long enough to need truncation.
         LONG_ROUTE: {"post": {"operationId": LONG_OPERATION_ID}},
     }
 }
@@ -87,7 +80,6 @@ def test_route_and_verb_survive_in_the_name():
     names = _build_tool_names(_dropped_spec())
     assert names["get_session_user_chat_list_api_v1_chats_list_get"] == "chats_list_get"
     assert names["update_chat_by_id_api_v1_chats"] == "chats_id_post"
-    # DELETE reads as `del`, so it is not confused with a `delete_...` summary.
     assert names["delete_chat_by_id_api_v1_chats"] == "chats_id_del"
 
 
@@ -163,8 +155,6 @@ def test_chat_wipe_is_dropped_but_useful_chats_operations_survive():
     removed = _drop_operations(spec)
     assert removed == ["DELETE /api/v1/chats/"]
     assert "delete" not in spec["paths"]["/api/v1/chats/"]
-    # The GET on that same path is exactly what a RouteMap EXCLUDE would have
-    # taken away with it, so it has to stay.
     assert "get" in spec["paths"]["/api/v1/chats/"]
     assert "delete" in spec["paths"]["/api/v1/chats/{id}"]
     names = set(_build_tool_names(spec).values())
@@ -195,8 +185,6 @@ def test_budget_override(monkeypatch, value):
     else:
         assert budget == default, f"{value!r} did not fall back to the default {default}"
 
-    # Built while the override is still set; building it after clearing the
-    # variable compares names made with the default budget against this one.
     names = _build_tool_names(_dropped_spec())
     assert max(len(n) for n in names.values()) <= budget, (
         f"budget {budget} was not respected: {sorted(names.values(), key=len)[-3:]}"

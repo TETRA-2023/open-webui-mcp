@@ -21,25 +21,10 @@ from openwebui_mcp.auth import get_user_token
 SPECS_DIR = Path(__file__).parent / "specs"
 
 SERVER_NAME = "openwebui-mcp-server"
-
-# MCP clients namespace tool names with the server name (most use
-# ``mcp__<server-name>__``), and a model provider rejects the *whole* request
-# when any function name exceeds 64 printable characters -- not just that tool,
-# every message. FastMCP truncates at 56, which leaves room for a 7-character
-# prefix and nothing more, so names are shortened here to leave headroom.
 FUNCTION_NAME_LIMIT = 64
-# Path segments that repeat on every route and carry no information.
 DROP_SEGMENTS = ("api", "v1")
 HTTP_METHODS = ("get", "post", "put", "patch", "delete")
-# A plain ``delete`` verb would collide with the ``delete_`` prefix that every
-# DELETE operationId already starts with, so DELETE gets a distinct verb.
 METHOD_VERBS = {"get": "get", "post": "post", "put": "put", "patch": "patch", "delete": "del"}
-
-# Operations removed from the spec before tools are generated, as
-# "METHOD /path". Default: the one chat-wipe tool. DELETE /api/v1/chats/ takes
-# no parameters at all, so a single call deletes every chat the key can reach;
-# the per-chat DELETE /api/v1/chats/{id} is left alone. Extend with
-# OPENWEBUI_DROP_OPERATIONS="DELETE /api/v1/files/all,DELETE /api/v1/models/delete/all".
 DEFAULT_DROP_OPERATIONS = ("DELETE /api/v1/chats/",)
 
 
@@ -158,7 +143,7 @@ def _short_tool_name(path: str, method: str) -> str:
         if segment and segment not in segments:
             segments.append(segment)
     segments.append(METHOD_VERBS.get(method, method))
-    return re.sub(r"[^0-9A-Za-z]+", "_", "_".join(segments)).strip("_").lower()
+    return re.sub(r"[^0-9A-Za-z]+", "_", "_".join(segments)).strip("_" ).lower()
 
 
 def _route_digest(path: str, method: str, width: int) -> str:
