@@ -132,7 +132,7 @@ def _tool_name_budget() -> int:
             return max(12, min(int(configured), 50))
         except ValueError:
             print(
-                f"WARNING: OPENWEBUI_TOOL_NAME_BUDGET={configured!r} is not a number; using default",
+                f"WARNING: bad OPENWEBUI_TOOL_NAME_BUDGET={configured!r}, using default",
                 file=sys.stderr,
             )
     return max(12, min(FUNCTION_NAME_LIMIT - len(SERVER_NAME) - 7, 50))
