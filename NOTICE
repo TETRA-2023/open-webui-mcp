@@ -42,29 +42,45 @@ Source-level change (2026-12-04): the same module now rewrites every generated
 tool name and drops one operation.
 
 - Tool names. Open WebUI generates operationIds of the form
-  `<verb>_<summary>_<path>_<method>`, the longest at 107 characters. MCP
-  clients prefix tool names with the server name (`mcp__openwebui-mcp__` is 20
-  characters), and a model provider rejects the *entire* request when any
-  function name exceeds 64 printable ASCII characters — so with this server
-  enabled, every message failed, not only a tool call. FastMCP truncates at 56
-  characters, which leaves room for a 7-character prefix and nothing more.
-  Names are now derived from the route (`chats_list_get`, `prompts_get`) and
-  passed through `FastMCP.from_openapi(mcp_names=...)`, leaving headroom for a
-  26-character prefix. Suffixes on collisions and overflows are a hash of the
-  route, never FastMCP's registration-order counter, so an Open WebUI upgrade
-  that adds a route cannot renumber a tool a client is already calling.
+  `<verb>_<summary>_<path>_<method>`, the longest measured at 107 characters.
+  MCP clients prefix tool names with the server name — `mcp__<name>__` is 27
+  characters for this server — and a model provider rejects the *entire*
+  request when any function name exceeds 64 printable ASCII characters, so
+  with this server enabled every message failed, not only a tool call. FastMCP
+  truncates at 56 characters, which leaves room for a 7-character prefix and
+  nothing more.
+
+  Names are now derived from the route (`chats_list_get`, `chats_id_get`) and
+  passed through `FastMCP.from_openapi(mcp_names=...)`, the supported hook for
+  naming generated components. The budget derives from the server name
+  (64 - len(name) - 7 = 37), so a prefixed name fits exactly 64. The `api` and
+  `v1` segments and the summary are dropped — a path is contract, a summary is
+  prose, so this survives an Open WebUI upgrade. Path parameters are kept as
+  words: dropping them collapses `GET /chats/` and `GET /chats/{id}` into the
+  same name, and the only way apart is then a hash (`chats_get_5987`), which
+  tells a model nothing about which to call. Measured against the deployed
+  Open WebUI, keeping the parameters leaves 0 colliding groups over the 407
+  routes that survive the filters (18 without), 26 names shortened for length,
+  and no invalid characters.
+
+  A suffix, where one is needed, is a hash of the route and never FastMCP's
+  registration-order counter: that counter numbers in spec order, so a route
+  added upstream would silently renumber a tool a client is already calling.
   Tunable with `OPENWEBUI_TOOL_NAME_BUDGET`.
+
 - `DELETE /api/v1/chats/` is removed from the spec before tools are generated:
   it takes no parameters, so one call deletes every chat the key can reach,
   which is not a tool to hand a model. It is dropped at the spec level rather
   than by an EXCLUDE `RouteMap` because a `RouteMap` matches paths only —
   excluding that path would also remove the GET that lists the current user's
   chats. Per-chat `DELETE /api/v1/chats/{id}` is untouched. Extra operations
-  can be dropped with `OPENWEBUI_DROP_OPERATIONS`.
+  can be dropped with `OPENWEBUI_DROP_OPERATIONS`; SECURITY.md lists the
+  remaining unparameterised bulk deletes worth considering.
 
 Both changes are behaviour changes for anyone calling this server: the previous
-`*_api_v1_*` tool names are gone. `tests/test_integration.py` already named
-operations that no longer exist in either spec, so it needs the same refresh.
+`*_api_v1_*` tool names are gone. `tests/test_integration.py` has been
+refreshed to the new names, and `tests/test_tool_names.py` pins the naming
+rules without needing a running Open WebUI.
 
 The rest of `src/openwebui_mcp/` is byte-identical to the imported commit.
 Upstream has had no source change since 2026-04-07, so this fork is
