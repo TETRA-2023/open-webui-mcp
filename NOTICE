@@ -37,6 +37,35 @@ loads the OpenAPI spec live from the running Open WebUI at startup
 bundled snapshot only when that fails; `OPENWEBUI_SPEC_SOURCE=bundled`
 restores the upstream behaviour. Reason: Open WebUI tracks `:main`, and the
 bundled snapshot had drifted (6 tools returning 404, 67 endpoints missing).
+
+Source-level change (2026-12-04): the same module now rewrites every generated
+tool name and drops one operation.
+
+- Tool names. Open WebUI generates operationIds of the form
+  `<verb>_<summary>_<path>_<method>`, the longest at 107 characters. MCP
+  clients prefix tool names with the server name (`mcp__openwebui-mcp__` is 20
+  characters), and a model provider rejects the *entire* request when any
+  function name exceeds 64 printable ASCII characters — so with this server
+  enabled, every message failed, not only a tool call. FastMCP truncates at 56
+  characters, which leaves room for a 7-character prefix and nothing more.
+  Names are now derived from the route (`chats_list_get`, `prompts_get`) and
+  passed through `FastMCP.from_openapi(mcp_names=...)`, leaving headroom for a
+  26-character prefix. Suffixes on collisions and overflows are a hash of the
+  route, never FastMCP's registration-order counter, so an Open WebUI upgrade
+  that adds a route cannot renumber a tool a client is already calling.
+  Tunable with `OPENWEBUI_TOOL_NAME_BUDGET`.
+- `DELETE /api/v1/chats/` is removed from the spec before tools are generated:
+  it takes no parameters, so one call deletes every chat the key can reach,
+  which is not a tool to hand a model. It is dropped at the spec level rather
+  than by an EXCLUDE `RouteMap` because a `RouteMap` matches paths only —
+  excluding that path would also remove the GET that lists the current user's
+  chats. Per-chat `DELETE /api/v1/chats/{id}` is untouched. Extra operations
+  can be dropped with `OPENWEBUI_DROP_OPERATIONS`.
+
+Both changes are behaviour changes for anyone calling this server: the previous
+`*_api_v1_*` tool names are gone. `tests/test_integration.py` already named
+operations that no longer exist in either spec, so it needs the same refresh.
+
 The rest of `src/openwebui_mcp/` is byte-identical to the imported commit.
 Upstream has had no source change since 2026-04-07, so this fork is
 maintained as a hard fork.
