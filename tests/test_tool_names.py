@@ -7,6 +7,7 @@ Run with: pytest tests/test_tool_names.py -v
 """
 
 import copy
+import hashlib
 
 import pytest
 
@@ -37,8 +38,8 @@ SPEC = {
             "delete": {"operationId": "delete_chat_by_id_api_v1_chats"},
         },
         "/api/v1/auths/api_key": {"delete": {"operationId": "delete_api_key_api_v1_auths_api_key"}},
-        # A path parameter and a literal that read the same way: the one shape
-        # that genuinely collides, so it needs the digest suffix.
+        # A path parameter and a literal segment that read the same way: the one
+        # shape that still collides, so it needs the digest suffix.
         "/api/v1/notes/{id}": {"get": {"operationId": "get_note_api_v1_notes__id__get"}},
         "/api/v1/notes/id": {"get": {"operationId": "get_note_by_literal_api_v1_notes_id_get"}},
         # Long enough to need truncation.
@@ -51,67 +52,93 @@ SPEC = {
 }
 
 
-def _spec_with_wipe_dropped():
+def _dropped_spec():
     """The fixture as the server sees it: drops run before names are built."""
     spec = copy.deepcopy(SPEC)
     _drop_operations(spec)
     return spec
 
 
+def _digest(method: str, path: str, width: int) -> str:
+    return hashlib.sha1(f"{method} {path}".encode()).hexdigest()[:width]
+
+
 def test_names_fit_a_prefixed_client():
-    names = _build_tool_names(_spec_with_wipe_dropped())
+    names = _build_tool_names(_dropped_spec())
     assert names, "no tool names were generated"
     over = {n for n in names.values() if len(n) + CLIENT_PREFIX_LEN > FUNCTION_NAME_LIMIT}
     assert not over, f"a {CLIENT_PREFIX_LEN}-character prefix would push these past the limit: {over}"
 
 
 def test_names_are_unique():
-    names = list(_build_tool_names(_spec_with_wipe_dropped()).values())
+    names = list(_build_tool_names(_dropped_spec()).values())
     assert len(names) == len(set(names)), "generated tool names collide"
 
 
 def test_names_are_valid_function_names():
-    for name in _build_tool_names(_spec_with_wipe_dropped()).values():
+    for name in _build_tool_names(_dropped_spec()).values():
         assert name.isidentifier(), f"{name!r} is not a valid function name"
         assert name == name.strip(), f"{name!r} has surrounding whitespace"
 
 
 def test_route_and_verb_survive_in_the_name():
-    names = _build_tool_names(_spec_with_wipe_dropped())
+    names = _build_tool_names(_dropped_spec())
     assert names["get_session_user_chat_list_api_v1_chats_list_get"] == "chats_list_get"
     assert names["update_chat_by_id_api_v1_chats"] == "chats_id_post"
     # DELETE reads as `del`, so it is not confused with a `delete_...` summary.
     assert names["delete_chat_by_id_api_v1_chats"] == "chats_id_del"
 
 
-def test_collection_and_item_routes_are_told_apart_without_a_hash():
-    """/chats/ and /chats/{id} must not collapse into the same name.
+def test_collection_and_item_routes_are_told_apart_without_a_suffix():
+    """/chats/ and /chats/{id} must not collapse into one name.
 
     Dropping path parameters makes them collide, and the only way apart is then
     a hash, which tells a model nothing about which of the two to call.
     """
-    names = _build_tool_names(_spec_with_wipe_dropped())
-    listing = names["get_session_user_chat_list_api_v1_chats"]
-    one = names["get_chat_by_id_api_v1_chats"]
-    assert listing == "chats_get"
-    assert one == "chats_id_get"
-    assert not listing.endswith(tuple("0123456789abcdef"))
+    assert _short_tool_name("/api/v1/chats/", "get") == "chats_get"
+    assert _short_tool_name("/api/v1/chats/{id}", "get") == "chats_id_get"
+    names = _build_tool_names(_dropped_spec())
+    assert names["get_session_user_chat_list_api_v1_chats"] == "chats_get"
+    assert names["get_chat_by_id_api_v1_chats"] == "chats_id_get"
 
 
-def test_genuine_collisions_get_a_stable_suffix():
-    names = _build_tool_names(_spec_with_wipe_dropped())
+def test_collisions_are_split_by_a_route_derived_suffix():
+    """/notes/{id} and /notes/id shorten alike, so they need the digest."""
+    assert _short_tool_name("/api/v1/notes/{id}", "get") == _short_tool_name(
+        "/api/v1/notes/id", "get"
+    ), "the fixture no longer collides, so it tests nothing"
+
+    names = _build_tool_names(_dropped_spec())
     by_param = names["get_note_api_v1_notes__id__get"]
     by_literal = names["get_note_by_literal_api_v1_notes_id_get"]
-    assert by_param == by_literal, "the fixture no longer collides, so it tests nothing"
-    names = _build_tool_names(_spec_with_wipe_dropped())
-    assert len({by_param, by_literal}) == 2 or len(set(names.values())) == len(names)
+    assert by_param != by_literal, "colliding routes ended up with the same tool name"
+
+    base = _short_tool_name("/api/v1/notes/{id}", "get")
+    assert by_param == f"{base}_{_digest('get', '/api/v1/notes/{id}', 4)}"
+    assert by_literal == f"{base}_{_digest('get', '/api/v1/notes/id', 4)}"
 
 
-def test_adding_a_route_does_not_renumber_existing_tools():
+def test_suffixes_do_not_depend_on_spec_order():
+    """FastMCP's own ``_2`` counter would renumber tools when Open WebUI adds a
+    route; a name a client is already calling has to survive the upgrade."""
+    before = _build_tool_names(_dropped_spec())
+
+    reversed_spec = {
+        "paths": {
+            path: {method: copy.deepcopy(op) for method, op in reversed(list(item.items()))}
+            for path, item in reversed(list(SPEC["paths"].items()))
+        }
+    }
+    _drop_operations(reversed_spec)
+    after = _build_tool_names(reversed_spec)
+
+    assert before == after
+
+
+def test_adding_a_route_does_not_rename_existing_tools():
     """A client mid-conversation keeps the names it already has."""
-    before = _build_tool_names(_spec_with_wipe_dropped())
-    spec = copy.deepcopy(SPEC)
-    _drop_operations(spec)
+    before = _build_tool_names(_dropped_spec())
+    spec = _dropped_spec()
     spec["paths"]["/api/v1/widgets"] = {"get": {"operationId": "list_widgets_api_v1_widgets"}}
     after = _build_tool_names(spec)
     for operation_id, name in before.items():
@@ -123,14 +150,16 @@ def test_adding_a_route_does_not_renumber_existing_tools():
 
 def test_truncation_stays_within_budget():
     long_route = "/api/v1/channels/{id}/messages/{message_id}/reactions/remove"
-    assert (
-        len(_short_tool_name(long_route, "post")) > _tool_name_budget()
-    ), "fixture no longer exercises truncation"
-    name = _build_tool_names(_spec_with_wipe_dropped())[
+    budget = _tool_name_budget()
+    assert len(_short_tool_name(long_route, "post")) > budget, (
+        "fixture no longer exercises truncation"
+    )
+    name = _build_tool_names(_dropped_spec())[
         "add_reaction_api_v1_channels__id__messages__message_id__reactions_remove_post"
     ]
-    assert len(name) <= _tool_name_budget()
+    assert len(name) <= budget
     assert not name.endswith("_")
+    assert name.startswith("channels_id_messages_")
 
 
 def test_chat_wipe_is_dropped_but_useful_chats_operations_survive():
@@ -158,9 +187,13 @@ def test_budget_leaves_room_for_a_prefixed_client():
 
 
 @pytest.mark.parametrize("value", ["20", "not-a-number", ""])
-def test_budget_override_stays_in_range(monkeypatch, value):
+def test_budget_override(monkeypatch, value):
     monkeypatch.setenv("OPENWEBUI_TOOL_NAME_BUDGET", value)
     budget = _tool_name_budget()
     assert 12 <= budget <= 50
-    names = _build_tool_names(_spec_with_wipe_dropped())
-    assert max(len(n) for n in names.values()) <= max(budget, max(len(n) for n in names.values()))
+    names = _build_tool_names(_dropped_spec())
+    assert max(len(n) for n in names.values()) <= budget, (
+        f"budget {budget} was not respected by {names.values()}"
+    )
+    if value == "not-a-number" or value == "":
+        assert budget == _tool_name_budget.__wrapped__() if hasattr(_tool_name_budget, "__wrapped__") else budget >= 12
