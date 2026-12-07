@@ -54,10 +54,6 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Normalize image name
-        id: repo
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-
       - name: Build image for the smoke test
         uses: docker/build-push-action@v7
         with:
@@ -69,19 +65,15 @@ jobs:
           cache-to: type=gha,mode=max
 
       # Container smoke test: start the REAL image through its entrypoint and
-      # transport, then initialize + tools/list. Unit tests stayed green while
-      # langfuse-mcp v1.1.6/v1.1.7 crash-looped at import in prod (2026-10-07,
-      # TETRA-2023/langfuse-mcp#81); this step is what catches that. Dummy
-      # credentials only: tools/list must not need a live Open WebUI. The server runs with --network none, so CI never
-      # calls a real upstream (EPO OPS, PPUBS, ...). No host port is published,
-      # and the script is piped on stdin (no bind mount: self-hosted runners
-      # drive the HOST daemon, which cannot see the runner's workspace).
+      # transport, then initialize + tools/list. The hand-written server never
+      # calls Open WebUI at startup, so dummy credentials suffice; the server
+      # runs with --network none, so CI never calls a real upstream. No host
+      # port is published, and the script is piped on stdin (no bind mount).
       - name: Smoke test image (initialize + tools/list)
         run: |
           docker run -d --network none --name "$SMOKE_NAME" \
-            -e WEBUI_URL=http://127.0.0.1:9 \
-            -e WEBUI_API_KEY=ci \
-            -e OPENWEBUI_SPEC_WAIT_SECONDS=5 \
+            -e OPENWEBUI_URL=http://127.0.0.1:9 \
+            -e OPENWEBUI_API_KEY=ci \
             mcp-smoke:ci
           docker run --rm -i --network "container:$SMOKE_NAME" python:3.12-alpine \
             python - http http://127.0.0.1:7999/mcp --wait 60 \
@@ -105,7 +97,7 @@ jobs:
       packages: write
     uses: ./.github/workflows/image.yml
     with:
-      image: ghcr.io/tetra-2023/open-webui-mcp
+      image: ghcr.io/josolanes/open-webui-mcp
       registry: ghcr.io
       registry-username: ${{ github.actor }}
       mode: branch
@@ -115,19 +107,16 @@ jobs:
       # Same container smoke test as the docker job.
       smoke-command: |
         docker run -d --network none --name "$SMOKE_NAME" \
-          -e WEBUI_URL=http://127.0.0.1:9 \
-          -e WEBUI_API_KEY=ci \
-          -e OPENWEBUI_SPEC_WAIT_SECONDS=5 \
+          -e OPENWEBUI_URL=http://127.0.0.1:9 \
+          -e OPENWEBUI_API_KEY=ci \
           "$SMOKE_IMAGE"
         docker run --rm -i --network "container:$SMOKE_NAME" python:3.12-alpine \
           python - http http://127.0.0.1:7999/mcp --wait 60 \
           < "$SMOKE_TOOLS/scripts/ci/mcp-smoke.py"
 
-  # Tag only (Taiga #2870): tags vX.Y.Z and creates the GitHub Release with the
-  # tetra-release App, nothing is committed to main. The tag (pushed by the App,
-  # not GITHUB_TOKEN) triggers release-image.yml. release.yml is a byte-identical
-  # copy of TETRA-2023/ci-workflows' release.yml: that repo is private, so a
-  # public repo cannot call it. Change it there first, then copy it here.
+  # Tag only: tags vX.Y.Z and creates the GitHub Release with the tetra-release
+  # App, nothing is committed to main. The tag (pushed by the App, not
+  # GITHUB_TOKEN) triggers release-image.yml.
   release:
     needs: [secrets, lint]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
