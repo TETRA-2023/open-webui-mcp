@@ -1,4 +1,4 @@
-ARG PYTHON_VERSION="3.10"
+ARG PYTHON_VERSION="3.12"
 FROM python:${PYTHON_VERSION}-slim
 
 WORKDIR /app
@@ -8,21 +8,15 @@ RUN pip install --no-cache-dir uv
 
 # Copy project files
 COPY pyproject.toml uv.lock README.md ./
-COPY src/openwebui_mcp/specs/ ./src/openwebui_mcp/specs/
 
 # Install dependencies
-RUN uv --python-preference=only-system sync --locked --no-dev --no-install-project
+RUN uv sync --locked --no-dev --no-install-project
 
 # Copy application code
 COPY src/ ./src/
 
-# TETRA-side patch: overwrite the upstream-bundled OpenAPI snapshot with one
-# captured from our running OpenWebUI. Required because upstream pins SHAs
-# that lag the OWUI version we deploy; see CHANGELOG entry for 0.2.2-1.
-COPY patches/specs/open-webui.openapi.json ./src/openwebui_mcp/specs/open-webui.openapi.json
-
 # Install the project itself
-RUN uv --python-preference=only-system sync --locked --no-dev
+RUN uv sync --locked --no-dev
 
 # Environment variables
 ENV PYTHONUNBUFFERED=1

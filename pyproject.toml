@@ -2,7 +2,7 @@
 name = "openwebui-mcp-server"
 # Real version = git tag vX.Y.Z (see GitHub Releases); never bumped here. Taiga #2870.
 version = "0.0.0"
-description = "Model Context Protocol (MCP) server for Open WebUI - manage users, groups, models, knowledge bases, and more via AI assistants"
+description = "MCP server for managing Open WebUI - users, groups, models, knowledge bases, and more"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -10,22 +10,9 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Troy Larson", email = "troy@calvinware.com" },
 ]
-maintainers = [
-    { name = "Stephan Schielke", email = "steph.schie+open-webui-mcp-server@gmail.com" }
-]
-keywords = [
-    "mcp",
-    "model-context-protocol",
-    "open-webui",
-    "openwebui",
-    "admin",
-    "management",
-    "ai",
-    "llm",
-    "fastmcp"
-]
+keywords = ["mcp", "open-webui", "ai", "llm", "admin"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: System Administrators",
     "License :: OSI Approved :: MIT License",
@@ -33,40 +20,24 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Environment :: Web Environment",
-    "Framework :: FastAPI",
-    "Operating System :: OS Independent",
-    "Topic :: Internet :: WWW/HTTP",
-    "Topic :: Software Development :: Libraries :: Python Modules",
-    "Typing :: Typed",
 ]
-urls = { }
-Homepage = "https://github.com/troylar/open-webui-mcp-server"
-Repository = "https://github.com/troylar/open-webui-mcp-server"
-"Bug Tracker" = "https://github.com/troylar/open-webui-mcp-server"
-# TODO move to troylar on CI/CD and fork handover
-Documentation = "https://github.com/stephanschielke/open-webui-mcp-server#readme"
-Changelog = "https://github.com/stephanschielke/open-webui-mcp-server/releases"
-PyPI = "https://pypi.org/project/openwebui-mcp-server/"
-
 
 dependencies = [
-    "fastmcp>=3.4.11,<4",
-    "httpx>=0.29.0",
-    "pydantic>=2.14.4",
-    "uvicorn>=0.54.0",
+    "fastmcp>=2.14.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.0.0",
+    "uvicorn>=0.30.0",
 ]
 
 [dependency-groups]
-# Dev tools live here, not in a [project.optional-dependencies] extra:
-# Dependabot treats an extra as a runtime dependency (fix(deps), which cuts a
-# release) and a dependency group as development (chore(deps-dev)). The image
-# installs with --no-dev (Taiga T25.5 #3569).
+# Dev tools live here, not in [project.optional-dependencies]: Dependabot
+# treats an extra as a runtime dependency (fix(deps), which cuts a release) and
+# a dependency group as development (chore(deps-dev)). The image installs with
+# --no-dev (Taiga T25.5 #3569).
 dev = [
-    "pytest>=9.2.0",
-    "pytest-asyncio>=1.5.0",
-    "ruff>=0.17.6",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.4.0",
 ]
 
 [project.scripts]
@@ -78,7 +49,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/openwebui_mcp"]
-include = ["src/openwebui_mcp/specs/*.json"]
 
 [tool.ruff]
 line-length = 100
