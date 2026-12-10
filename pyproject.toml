@@ -53,8 +53,8 @@ PyPI = "https://pypi.org/project/openwebui-mcp-server/"
 
 dependencies = [
     "fastmcp>=3.4.11,<4",
-    "httpx>=0.28.1",
-    "pydantic>=2.14.3",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
     "uvicorn>=0.54.0",
 ]
 
@@ -66,7 +66,7 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
-    "ruff>=0.17.5",
+    "ruff>=0.17.6",
 ]
 
 [project.scripts]
